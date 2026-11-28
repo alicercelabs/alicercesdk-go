@@ -86,7 +86,9 @@ func (s *QRCodeService) Pix(ctx context.Context, params PixParams) (*PixQRCode, 
 // parameters (resize, crop, rotate, format, quality, watermark_text,
 // grayscale, blur, round, and many more, added over several phases of the
 // API) — Params is passed straight through as the query string so this
-// SDK doesn't go stale as new ones ship server-side.
+// SDK doesn't go stale as new ones ship server-side. Images above 40
+// megapixels (width x height) return 400 before any pixel is decoded;
+// that applies to the main image, to watermark_url and to Analyze.
 type ImagemService struct{ c *Client }
 
 // ErrExactlyOneSource is returned by Imagem's Transform/Analyze when

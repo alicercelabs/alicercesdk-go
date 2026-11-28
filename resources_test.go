@@ -1226,3 +1226,165 @@ func TestAccountAPIKeysRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// ---- pagination, new list endpoints, new fields ----
+
+func TestCronListFollowsPagination(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	var offsets []string
+	routes["GET /api/v1/cron/jobs"] = func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		offsets = append(offsets, q.Get("offset"))
+		if q.Get("limit") != "200" {
+			t.Errorf("got limit=%q, want 200", q.Get("limit"))
+		}
+		n := 200
+		if q.Get("offset") == "200" {
+			n = 5
+		}
+		jobs := make([]map[string]any, n)
+		for i := range jobs {
+			jobs[i] = map[string]any{"id": "x"}
+		}
+		envelopeJSON(t, jobs)(w, r)
+	}
+
+	c := New("tok", WithAPIBase(srv.URL))
+	jobs, err := c.Cron.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 205 || strings.Join(offsets, ",") != ",200" {
+		t.Errorf("got %d jobs, offsets %q", len(jobs), offsets)
+	}
+}
+
+func TestCronListPage(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	var query url.Values
+	routes["GET /api/v1/cron/jobs"] = func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		envelopeJSON(t, []map[string]any{{"id": "1"}})(w, r)
+	}
+
+	c := New("tok", WithAPIBase(srv.URL))
+	if _, err := c.Cron.ListPage(context.Background(), 10, 20); err != nil {
+		t.Fatal(err)
+	}
+	if query.Get("limit") != "10" || query.Get("offset") != "20" {
+		t.Errorf("got query %v", query)
+	}
+}
+
+func TestUpTimeListPageAndChecksN(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	var listQuery, checksQuery url.Values
+	routes["GET /api/v1/uptime/monitors"] = func(w http.ResponseWriter, r *http.Request) {
+		listQuery = r.URL.Query()
+		envelopeJSON(t, []map[string]any{{"id": "1"}})(w, r)
+	}
+	routes["GET /api/v1/uptime/monitors/1/checks"] = func(w http.ResponseWriter, r *http.Request) {
+		checksQuery = r.URL.Query()
+		envelopeJSON(t, []map[string]any{{"success": true}})(w, r)
+	}
+
+	c := New("tok", WithAPIBase(srv.URL))
+	if _, err := c.UpTime.ListPage(context.Background(), 5, 0); err != nil {
+		t.Fatal(err)
+	}
+	if listQuery.Get("limit") != "5" || listQuery.Has("offset") {
+		t.Errorf("got list query %v", listQuery)
+	}
+	if _, err := c.UpTime.ChecksN(context.Background(), "1", 200); err != nil {
+		t.Fatal(err)
+	}
+	if checksQuery.Get("limit") != "200" {
+		t.Errorf("got checks query %v", checksQuery)
+	}
+}
+
+func TestEdgeDBQueryTruncated(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	routes["POST /api/v1/edgedb/meubanco/query"] = envelopeJSON(t, map[string]any{
+		"columns": []string{"id"}, "rows": [][]any{{1}}, "truncated": true,
+	})
+
+	c := New("tok", WithAPIBase(srv.URL))
+	result, err := c.EdgeDB.Query(context.Background(), "meubanco", "SELECT id FROM t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Truncated || len(result.Rows) != 1 {
+		t.Errorf("got %+v", result)
+	}
+}
+
+func TestNCMList(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	routes["GET /api/v1/ncm"] = envelopeJSON(t, []map[string]any{{"codigo": "3305.10.00", "descricao": "- Xampus"}})
+
+	c := New("", WithAPIBase(srv.URL))
+	result, err := c.NCM.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 1 || result[0].Codigo != "3305.10.00" {
+		t.Errorf("got %+v", result)
+	}
+}
+
+func TestOMSList(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	routes["GET /api/v1/oms/cid10"] = envelopeJSON(t, []map[string]any{{"codigo": "A00", "nome": "Cólera"}})
+
+	c := New("", WithAPIBase(srv.URL))
+	result, err := c.OMS.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 1 || result[0].Nome != "Cólera" {
+		t.Errorf("got %+v", result)
+	}
+}
+
+func TestIPSelfIP(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	routes["GET /api/v1/ip/self/ip"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte("203.0.113.9\n"))
+	}
+
+	c := New("", WithAPIBase(srv.URL))
+	ip, err := c.IP.SelfIP(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip != "203.0.113.9" {
+		t.Errorf("got %q", ip)
+	}
+
+	routes["GET /api/v1/ip/self/ip"] = errorJSON(http.StatusTooManyRequests, "limite")
+	if _, err := c.IP.SelfIP(context.Background()); !IsRateLimit(err) {
+		t.Errorf("got %v, want 429", err)
+	}
+}
+
+func TestDiasUteisContarFeriadosComoUteis(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	var feriados []string
+	routes["GET /api/v1/diasuteis"] = func(w http.ResponseWriter, r *http.Request) {
+		feriados = append(feriados, r.URL.Query().Get("feriados"))
+		envelopeJSON(t, map[string]any{"dias_uteis": []string{}, "total": 0})(w, r)
+	}
+
+	c := New("tok", WithAPIBase(srv.URL))
+	ctx := context.Background()
+	for _, opts := range []*DiasUteisOptions{nil, {ContarFeriadosComoUteis: true}, {ExcluirFeriados: true}} {
+		if _, err := c.DiasUteis.Count(ctx, "2026-01-01", "2026-01-31", opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(feriados, ",") != ",false,false" {
+		t.Errorf("got feriados params %q", feriados)
+	}
+}

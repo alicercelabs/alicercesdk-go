@@ -92,7 +92,9 @@ func TestErrorStatusMapsToAPIError(t *testing.T) {
 	}{
 		{400, IsValidationError},
 		{401, IsAuthenticationError},
+		{403, IsForbidden},
 		{404, IsNotFound},
+		{413, IsQuotaExceeded},
 		{503, IsServiceUnavailable},
 	}
 	for _, tc := range cases {

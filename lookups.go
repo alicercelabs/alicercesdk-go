@@ -183,7 +183,7 @@ func (o *IPLookupOptions) query() url.Values {
 // Routable set, the rest nil). opts may be nil.
 func (s *IPService) Lookup(ctx context.Context, ip string, opts *IPLookupOptions) (*IPResult, error) {
 	var out IPResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ip/"+ip, opts.query(), nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ip/"+pathSeg(ip), opts.query(), nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -197,6 +197,17 @@ func (s *IPService) Self(ctx context.Context, opts *IPLookupOptions) (*IPResult,
 		return nil, err
 	}
 	return &out, nil
+}
+
+// SelfIP returns just the caller's address as text (IPv4 or IPv6,
+// whichever the connection used), from GET /ip/self/ip. Same quota as
+// Self, without the profile.
+func (s *IPService) SelfIP(ctx context.Context) (string, error) {
+	resp, err := s.c.doRaw(ctx, "GET", s.c.APIBase, "/api/v1/ip/self/ip", nil, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(resp.Content)), nil
 }
 
 // IPBatchItem is one entry of Batch's answer — Data is set on success,
@@ -260,7 +271,7 @@ func (s *CEPService) Get(ctx context.Context, cep string, opts *CEPGetOptions) (
 		q.Set("ddd", "true")
 	}
 	var out CEPResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cep/"+cep, q, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cep/"+pathSeg(cep), q, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -311,7 +322,7 @@ func (s *CEPService) Distance(ctx context.Context, origem, destino string, rota 
 		q.Set("rota", "true")
 	}
 	var out CEPDistance
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cep/distance/"+origem+"/"+destino, q, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cep/distance/"+pathSeg(origem)+"/"+pathSeg(destino), q, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -395,7 +406,7 @@ type CNPJResult struct {
 // ("33683111000280" or "33.683.111/0002-80").
 func (s *CNPJService) Get(ctx context.Context, cnpj string) (*CNPJResult, error) {
 	var out CNPJResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cnpj/"+cnpj, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cnpj/"+pathSeg(cnpj), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -418,7 +429,7 @@ type CPFResult struct {
 // issuing fiscal region.
 func (s *CPFService) Get(ctx context.Context, cpf string) (*CPFResult, error) {
 	var out CPFResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cpf/"+cpf, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cpf/"+pathSeg(cpf), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -458,8 +469,12 @@ type DiasUteisResult struct {
 // DiasUteisOptions configures Count. The zero value counts national
 // holidays as non-business days (the API's own default).
 type DiasUteisOptions struct {
-	// ExcluirFeriados, when true, counts only weekends as non-business
-	// days — national holidays count as business days.
+	// ContarFeriadosComoUteis, when true, counts only weekends as
+	// non-business days: national holidays count as business days
+	// (feriados=false in the API).
+	ContarFeriadosComoUteis bool
+	// Deprecated: the name says the opposite of what it does. Use
+	// ContarFeriadosComoUteis, which behaves exactly the same.
 	ExcluirFeriados bool
 }
 
@@ -468,7 +483,7 @@ type DiasUteisOptions struct {
 // otherwise, national holidays. Range capped at 10 years by the API.
 func (s *DiasUteisService) Count(ctx context.Context, dataInicial, dataFinal string, opts *DiasUteisOptions) (*DiasUteisResult, error) {
 	q := url.Values{"data_inicial": {dataInicial}, "data_final": {dataFinal}}
-	if opts != nil && opts.ExcluirFeriados {
+	if opts != nil && (opts.ContarFeriadosComoUteis || opts.ExcluirFeriados) {
 		q.Set("feriados", "false")
 	}
 	var out DiasUteisResult
@@ -501,7 +516,7 @@ type ISBNResult struct {
 // hyphens.
 func (s *ISBNService) Get(ctx context.Context, isbn string) (*ISBNResult, error) {
 	var out ISBNResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/isbn/"+isbn, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/isbn/"+pathSeg(isbn), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -565,7 +580,7 @@ func (s *IBGEService) Estados(ctx context.Context) ([]IBGEEstado, error) {
 // Estado looks up one state by sigla ("SP") or IBGE code ("35").
 func (s *IBGEService) Estado(ctx context.Context, codigo string) (*IBGEEstado, error) {
 	var out IBGEEstado
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/uf/"+codigo, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/uf/"+pathSeg(codigo), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -574,7 +589,7 @@ func (s *IBGEService) Estado(ctx context.Context, codigo string) (*IBGEEstado, e
 // Municipios lists every municipality of a state (sigla, e.g. "SP").
 func (s *IBGEService) Municipios(ctx context.Context, uf string) ([]IBGEMunicipio, error) {
 	var out []IBGEMunicipio
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/municipios/"+uf, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/municipios/"+pathSeg(uf), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -592,7 +607,7 @@ func (s *IBGEService) CNAEClasses(ctx context.Context) ([]IBGECNAEClasse, error)
 // CNAE looks up one CNAE class by code (e.g. "01113").
 func (s *IBGEService) CNAE(ctx context.Context, codigo string) (*IBGECNAEClasse, error) {
 	var out IBGECNAEClasse
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/cnae/"+codigo, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ibge/cnae/"+pathSeg(codigo), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -616,7 +631,7 @@ type BancoResult struct {
 // for Banco do Brasil).
 func (s *BancosService) Get(ctx context.Context, codigo string) (*BancoResult, error) {
 	var out BancoResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/bancos/"+codigo, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/bancos/"+pathSeg(codigo), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -649,10 +664,21 @@ type NCMResult struct {
 // Get looks up an NCM code, with or without punctuation.
 func (s *NCMService) Get(ctx context.Context, codigo string) (*NCMResult, error) {
 	var out NCMResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ncm/"+codigo, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ncm/"+pathSeg(codigo), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// List returns the whole NCM table (about 10 thousand codes) in one
+// response, ordered by code. Fetch it once and cache it if you're building
+// an autocomplete.
+func (s *NCMService) List(ctx context.Context) ([]NCMResult, error) {
+	var out []NCMResult
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ncm", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // OMSService is the client's OMS (ICD-10) API — client.OMS. No
@@ -669,10 +695,20 @@ type CID10Result struct {
 // subcategory with or without a dot ("A000" or "A00.0").
 func (s *OMSService) CID10(ctx context.Context, codigo string) (*CID10Result, error) {
 	var out CID10Result
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/oms/cid10/"+codigo, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/oms/cid10/"+pathSeg(codigo), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// List returns every ICD-10 code (about 11.5 thousand, categories and
+// subcategories) in one response.
+func (s *OMSService) List(ctx context.Context) ([]CID10Result, error) {
+	var out []CID10Result
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/oms/cid10", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // CambioService is the client's Câmbio API — client.Cambio.
@@ -704,7 +740,7 @@ type CambioResult struct {
 // Get looks up a currency's PTAX rate on a date (YYYY-MM-DD).
 func (s *CambioService) Get(ctx context.Context, moeda, data string) (*CambioResult, error) {
 	var out CambioResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cambio/"+moeda+"/"+data, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cambio/"+pathSeg(moeda)+"/"+pathSeg(data), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -747,7 +783,7 @@ type SerieItem struct {
 // Get returns an indicator's latest value ("selic", "cdi", "ipca" or "igpm").
 func (s *TaxasService) Get(ctx context.Context, nome string) (*TaxaResult, error) {
 	var out TaxaResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/taxas/"+nome, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/taxas/"+pathSeg(nome), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -767,7 +803,7 @@ func (s *TaxasService) List(ctx context.Context) ([]TaxaResult, error) {
 func (s *TaxasService) Serie(ctx context.Context, nome, dataInicial, dataFinal string) ([]SerieItem, error) {
 	q := url.Values{"inicio": {dataInicial}, "fim": {dataFinal}}
 	var out []SerieItem
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/taxas/"+nome+"/serie", q, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/taxas/"+pathSeg(nome)+"/serie", q, nil, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -793,7 +829,7 @@ type RegistroBRResult struct {
 // Get evaluates whether a .br domain is available or already registered.
 func (s *RegistroBRService) Get(ctx context.Context, dominio string) (*RegistroBRResult, error) {
 	var out RegistroBRResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/registrobr/"+dominio, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/registrobr/"+pathSeg(dominio), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -864,7 +900,7 @@ type DNSResult struct {
 // an ads/NSFW blocklist check.
 func (s *DNSService) Lookup(ctx context.Context, domain string) (*DNSResult, error) {
 	var out DNSResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/dns/"+domain, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/dns/"+pathSeg(domain), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -912,7 +948,7 @@ type SSLResult struct {
 // Check returns validity, issuer and SANs for a domain's TLS certificate.
 func (s *SSLService) Check(ctx context.Context, domain string) (*SSLResult, error) {
 	var out SSLResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ssl/"+domain, nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/ssl/"+pathSeg(domain), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -988,7 +1024,7 @@ func (s *TrustService) Check(ctx context.Context, domain, cnpj string) (*TrustRe
 		q.Set("cnpj", cnpj)
 	}
 	var out TrustResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/trust/"+domain, q, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/trust/"+pathSeg(domain), q, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

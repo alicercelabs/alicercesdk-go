@@ -5,8 +5,8 @@
 // the public SDK surface exactly as a real caller would. It's opt-in
 // (build tag `integration`) because it registers and deletes a real
 // throwaway account, creates and deletes real resources (KV keys, a
-// queue, an Edge DB, a cron job, an uptime monitor, a deployed function,
-// API keys), and makes real outbound calls (RDAP, BrasilAPI, DNS, SMTP
+// queue, an Edge DB, a cron job plus the function it runs, an uptime
+// monitor, a deployed function, API keys), and makes real outbound calls (RDAP, BrasilAPI, DNS, SMTP
 // probes) that a normal `go test ./...` run has no business doing.
 //
 //	go test -tags integration -run TestIntegration -v .
@@ -44,7 +44,9 @@ func envOr(key, fallback string) string {
 }
 
 // buildEchoWASM compiles a tiny WASI guest that echoes the request body
-// back, so Functions.Invoke has something real to call. Skips the whole
+// back, so Functions.Invoke has something real to call. The Cron test
+// deploys the same binary as the job's function: it exits 0 whatever it
+// gets on stdin. Skips the whole
 // test (not a failure) if the `go` toolchain isn't on PATH — CI running
 // this suite is expected to have it, since it's the Go SDK's own suite,
 // but a plain dev machine running `go test -tags integration` without
@@ -141,6 +143,9 @@ func TestIntegration(t *testing.T) {
 		}
 		if _, err := client.IP.Self(ctx, nil); err != nil {
 			t.Errorf("Self: %v", err)
+		}
+		if ip, err := client.IP.SelfIP(ctx); err != nil || ip == "" {
+			t.Errorf("SelfIP: %q, %v", ip, err)
 		}
 	})
 
@@ -275,9 +280,18 @@ func TestIntegration(t *testing.T) {
 	})
 
 	t.Run("Cron", func(t *testing.T) {
+		// A cron job runs a function the same account already deployed,
+		// so deploy one first. Deferred calls run in reverse: the job is
+		// deleted before the function it points to.
+		fn := "sdk-integration-cron-" + suffix
+		if _, err := client.Functions.Deploy(ctx, fn, buildEchoWASM(t)); err != nil {
+			t.Fatalf("Functions.Deploy: %v", err)
+		}
+		defer client.Functions.Delete(context.Background(), fn)
+
 		job, err := client.Cron.Create(ctx, alicercelabs.CronJob{
 			"name": "sdk-integration-" + suffix, "schedule": "0 0 1 1 *",
-			"image_type": "image", "image_source": "alpine:latest", "command": "echo oi",
+			"image_type": alicercelabs.CronImageTypeFunction, "image_source": fn, "command": "oi",
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -285,6 +299,9 @@ func TestIntegration(t *testing.T) {
 		id := fmt.Sprintf("%v", job["id"])
 		defer client.Cron.Delete(context.Background(), id)
 
+		if got := job["image_type"]; got != alicercelabs.CronImageTypeFunction {
+			t.Errorf("got image_type=%v, want function", got)
+		}
 		if _, err := client.Cron.List(ctx); err != nil {
 			t.Errorf("List: %v", err)
 		}
@@ -292,15 +309,27 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("Get: %v", err)
 		}
 		// Update is PUT semantics (whole-resource replace), not a partial
-		// patch — every required field has to be present, not just the one
+		// patch: every required field has to be present, not just the one
 		// changing.
 		if _, err := client.Cron.Update(ctx, id, alicercelabs.CronJob{
 			"name": "sdk-integration-" + suffix, "schedule": "0 0 2 1 *",
-			"image_type": "image", "image_source": "alpine:latest", "command": "echo oi",
+			"image_type": alicercelabs.CronImageTypeFunction, "image_source": fn, "command": "oi",
+			"memory_limit": "32m", "timeout_sec": float64(30),
 		}); err != nil {
 			t.Errorf("Update: %v", err)
 		}
-		// Not calling Trigger: it would actually run the job's command.
+		// Docker jobs are gone: the API has to refuse them with 400.
+		docker, err := client.Cron.Create(ctx, alicercelabs.CronJob{
+			"name": "sdk-integration-docker-" + suffix, "schedule": "0 0 1 1 *",
+			"image_type": "image", "image_source": "alpine:latest",
+		})
+		if err == nil {
+			client.Cron.Delete(context.Background(), fmt.Sprintf("%v", docker["id"]))
+		}
+		if !alicercelabs.IsValidationError(err) {
+			t.Errorf("Create with image_type=image: got %v, want 400", err)
+		}
+		// Not calling Trigger: it would actually run the job.
 		if _, err := client.Cron.WorkerStatus(ctx); err != nil {
 			t.Errorf("WorkerStatus: %v", err)
 		}

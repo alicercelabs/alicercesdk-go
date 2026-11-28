@@ -2,10 +2,9 @@ package alicercelabs
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 )
 
@@ -41,32 +40,20 @@ func (s *AuthService) Register(ctx context.Context, username, email, password st
 	if err := s.c.doJSON(ctx, "POST", s.c.APIBase, "/api/v1/user/register", nil, body, &out); err != nil {
 		return nil, err
 	}
-	s.c.APIKey = out.Token
+	s.c.setToken(out.Token)
 	return &out, nil
 }
 
 // Login exchanges username/password (HTTP Basic Auth under the hood) for
 // a token. Stores the token on the Client and also returns it, in case you
-// want to persist it yourself for next time.
+// want to persist it yourself for next time. The token is a JWT that
+// expires; for a long-lived credential, create an API key with
+// Account.APIKeys.Create (or in the panel).
 func (s *AuthService) Login(ctx context.Context, username, password string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "POST", s.c.APIBase+"/api/v1/user/login", nil)
+	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	resp, err := s.c.doRaw(ctx, "POST", s.c.APIBase, "/api/v1/user/login", nil, nil, map[string]string{"Authorization": "Basic " + basic})
 	if err != nil {
-		return "", fmt.Errorf("alicercelabs: build request: %w", err)
-	}
-	req.SetBasicAuth(username, password)
-
-	resp, err := s.c.HTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("alicercelabs: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("alicercelabs: read response body: %w", err)
-	}
-	if resp.StatusCode >= 400 {
-		return "", apiErrorFromBody(resp, respBody)
+		return "", err
 	}
 
 	var env struct {
@@ -74,10 +61,10 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (str
 			Token string `json:"token"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
+	if err := json.Unmarshal(resp.Content, &env); err != nil {
 		return "", fmt.Errorf("alicercelabs: decode response: %w", err)
 	}
-	s.c.APIKey = env.Data.Token
+	s.c.setToken(env.Data.Token)
 	return env.Data.Token, nil
 }
 

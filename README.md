@@ -3,9 +3,9 @@
 [![CI](https://github.com/alicercelabs/alicercesdk-go/actions/workflows/ci.yml/badge.svg)](https://github.com/alicercelabs/alicercesdk-go/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/alicercelabs/alicercesdk-go/main/.github/badges/coverage.json)](https://github.com/alicercelabs/alicercesdk-go/actions/workflows/ci.yml)
 
-SDK oficial em Go para a [AlicerceLabs](https://alicercelabs.com.br): IP, CEP, DNS, email, filas, banco de dados edge, execução de WASM e o resto das 16 APIs, todas atrás do mesmo formato de resposta. As de consulta pura (IP, CEP, DNS, email, SSL, confiabilidade, mapas, QR code, imagem, fatura) respondem sem nenhuma credencial: `New("")` já funciona, numa cota menor. Pra cota maior nessas, ou pra usar as que guardam dado seu (chave-valor, fila, banco edge, funções, cron, uptime, que sempre exigem um token), é só registrar, ver "Ainda não tem uma chave?" abaixo.
+SDK oficial em Go para a [AlicerceLabs](https://alicercelabs.com.br): IP, CEP, DNS, email, filas, banco de dados edge, execução de WASM e o resto das 29 APIs, todas atrás do mesmo formato de resposta. As de consulta pura (IP, CEP, DNS, email, SSL, confiabilidade, mapas, QR code, imagem, fatura) respondem sem nenhuma credencial: `New("")` já funciona, numa cota menor. Pra cota maior nessas, ou pra usar as que guardam dado seu (chave-valor, fila, banco edge, funções, cron, uptime, que sempre exigem credencial), você precisa de uma API key, ver "Ainda não tem uma chave?" abaixo.
 
-Zero dependências externas, só a standard library.
+Zero dependências externas, só a standard library. Precisa de Go 1.22 ou mais novo.
 
 ```bash
 go get github.com/alicercelabs/alicercesdk-go
@@ -24,7 +24,7 @@ import (
 )
 
 func main() {
-	client := alicercelabs.New("alk_...") // ou um token JWT de login/register
+	client := alicercelabs.New("alk_...")
 
 	endereco, err := client.CEP.Get(context.Background(), "01310100", nil)
 	if err != nil {
@@ -34,12 +34,15 @@ func main() {
 }
 ```
 
-Ainda não tem uma chave? Nas APIs de consulta pura, `New("")` já funciona sem mais nada, numa cota menor por IP (100/dia em vez de 1.000/dia). `Register`/`Login` guardam o token no client sozinhos, se você quiser a cota maior ou uma das APIs que guardam dado seu (KV, Queue, EdgeDB, Functions, Cron, UpTime, essas sempre exigem token):
+Ainda não tem uma chave? Crie a conta e gere uma API key no painel, em [app.alicercelabs.com.br](https://app.alicercelabs.com.br). A chave não expira e é o jeito recomendado de autenticar. Nas APIs de consulta pura, `New("")` funciona sem nada disso, numa cota menor por IP (100/dia em vez de 1.000/dia).
+
+Dá pra fazer o cadastro pelo próprio SDK também. `Register`/`Login` guardam o token no client sozinhos, só que esse token é um JWT de sessão e expira. Use isso pra script descartável ou pra criar a API key de verdade logo em seguida:
 
 ```go
 client := alicercelabs.New("")
 _, err := client.Auth.Register(ctx, "voce", "voce@exemplo.com", "alguma-coisa-forte")
-client.CEP.Get(ctx, "01310100", nil) // já autenticado
+nova, err := client.Account.APIKeys.Create(ctx, "meu-servico")
+fmt.Println(nova.Key) // guarde e use no New() daqui pra frente
 ```
 
 ## O que tem aqui
@@ -48,7 +51,7 @@ Um campo por API, todos no mesmo client:
 
 | Campo | API |
 |---|---|
-| `client.IP` | IP Intelligence — geo, ASN, cloud, VPN/Tor (`Lookup`/`Self`/`Batch`) |
+| `client.IP` | IP Intelligence: geo, ASN, cloud, VPN/Tor (`Lookup`/`Self`/`SelfIP`/`Batch`) |
 | `client.CEP` | Endereço a partir do CEP |
 | `client.CNPJ` | Consulta de CNPJ (fonte local + fallback BrasilAPI) |
 | `client.CPF` | Validação de CPF e região fiscal |
@@ -57,8 +60,8 @@ Um campo por API, todos no mesmo client:
 | `client.ISBN` | Metadados de livro por ISBN |
 | `client.IBGE` | Regiões, estados, municípios e classes CNAE |
 | `client.Bancos` | Lista de bancos (participantes do STR) |
-| `client.NCM` | Nomenclatura Comum do Mercosul |
-| `client.OMS` | CID-10 |
+| `client.NCM` | Nomenclatura Comum do Mercosul (`Get` por código, `List` com a tabela inteira) |
+| `client.OMS` | CID-10 (`CID10` por código, `List` com todos) |
 | `client.Cambio` | Cotação de câmbio (PTAX) |
 | `client.Taxas` | Taxas e índices oficiais (Selic, CDI, IPCA, IGP-M) |
 | `client.RegistroBR` | Disponibilidade de domínio .br |
@@ -71,7 +74,7 @@ Um campo por API, todos no mesmo client:
 | `client.KV` | Armazenamento chave-valor |
 | `client.Queue` | Filas FIFO |
 | `client.EdgeDB` | Banco de dados edge (SQLite por cliente) |
-| `client.Cron` | Jobs agendados |
+| `client.Cron` | Jobs agendados que rodam uma função sua (WASM) |
 | `client.UpTime` | Monitoramento de uptime |
 | `client.QRCode` | Gerador de QR Code |
 | `client.Imagem` | Transformação de imagem |
@@ -121,7 +124,12 @@ client.EdgeDB.Query(ctx, "meubanco", "CREATE TABLE t (id INTEGER PRIMARY KEY, no
 client.EdgeDB.Query(ctx, "meubanco", "INSERT INTO t (nome) VALUES (?)", []any{"Fulano"})
 resultado, _ := client.EdgeDB.Query(ctx, "meubanco", "SELECT * FROM t", nil)
 fmt.Println(resultado.Rows)
+if resultado.Truncated {
+	// passou de 1000 linhas ou 4 MB: pagine com LIMIT/OFFSET
+}
 ```
+
+KV tem cota de 32 MB por conta (chave + valor somados) e Queue de 64 MB somando todas as filas, com no máximo 100 filas. Passou disso, a escrita volta 413 e `IsQuotaExceeded(err)` dá `true`. A chave `__keys__` é reservada no KV. No EdgeDB o sandbox recusa com 400 `ATTACH`, `VACUUM`, tabela `TEMP`, `load_extension` e quase todo `PRAGMA` (só passam os de leitura de schema, tipo `table_info` e `index_list`).
 
 **Endpoints que devolvem arquivo** (QRCode, Imagem, Templating, Functions `Invoke`) devolvem um `*BinaryResponse`, não o envelope JSON de sempre:
 
@@ -158,9 +166,33 @@ resposta, _ := client.Functions.Invoke(ctx, "minha", []byte("algum corpo"))
 fmt.Println(string(resposta.Content))
 ```
 
+A função tem até 1 MB de stdout. Passou disso a execução é abortada e o `Invoke` volta 500. Imagem acima de 40 megapixels (largura x altura) volta 400 no `Imagem.Transform` e no `Analyze`, antes de decodificar qualquer pixel.
+
+**Cron** roda uma função que você já publicou com `Functions.Deploy`. Job com contêiner Docker não existe mais: `image_type` é sempre `"function"` (o padrão, se omitir) e `image_source` é o nome da função. `"image"` e `"git"` voltam 400.
+
+```go
+wasm, _ := os.ReadFile("relatorio.wasm") // GOOS=wasip1 GOARCH=wasm go build -o relatorio.wasm .
+client.Functions.Deploy(ctx, "relatorio-diario", wasm)
+
+job, err := client.Cron.Create(ctx, alicercelabs.CronJob{
+	"name":         "relatório diário",
+	"schedule":     "0 9 * * 1-5",
+	"image_type":   alicercelabs.CronImageTypeFunction,
+	"image_source": "relatorio-diario",
+	"command":      "--formato csv",             // vira os.Args[1:]
+	"env_vars":     map[string]string{"TOKEN": "..."},
+	"memory_limit": "64m",                       // padrão 64m, teto 256m
+	"timeout_sec":  120,                         // padrão 60, teto 900
+})
+```
+
+Cada conta tem no máximo 20 jobs ativos. `cpu_limit` ainda é aceito, mas é ignorado. A função recebe `{"job_id","job_name","scheduled_at"}` no stdin, sucesso é exit code 0 e não tem filesystem. HTTP(S) de saída sai pela função de host `alicerce.http_request` (só IP público, portas 80 e 443). A ABI e um exemplo completo em Go estão em [alicercelabs.com.br/apis/cron](https://alicercelabs.com.br/apis/cron).
+
+`Cron.List` e `UpTime.List` seguem a paginação da API até o fim e devolvem tudo. Pra controlar a página na mão, use `ListPage(ctx, limit, offset)` (limit até 200). `UpTime.Checks` traz as 50 checagens mais recentes e `UpTime.ChecksN(ctx, id, n)` até 200.
+
 ## Erros
 
-Toda chamada com falha devolve um `*alicercelabs.APIError`:
+Toda resposta de erro da API vira um `*alicercelabs.APIError`:
 
 ```go
 endereco, err := client.CEP.Get(ctx, "00000000", nil)
@@ -187,9 +219,17 @@ if alicercelabs.IsRateLimit(err) {
 |---|---|
 | `IsValidationError` | 400 |
 | `IsAuthenticationError` | 401 |
+| `IsForbidden` | 403 (por exemplo `Cron.WorkerStart`/`WorkerStop` sem ser admin) |
 | `IsNotFound` | 404 |
+| `IsQuotaExceeded` | 413 (cota de armazenamento do KV ou da Queue, ou limite de filas) |
 | `IsRateLimit` | 429 (`APIError.RetryAfter`, em segundos) |
-| `IsServiceUnavailable` | 503 |
+| `IsServiceUnavailable` | 503 (`APIError.RetryAfter` vem preenchido quando a API mandou `Retry-After`) |
+
+Quando a requisição nem chega a ter resposta HTTP (DNS, conexão recusada, TLS, timeout), o erro é um `*alicercelabs.ConnectionError`, com o erro original em `Err` e `Timeout()` pra saber se foi estouro de tempo.
+
+O SDK repete sozinho as requisições idempotentes (GET, PUT, DELETE), até 2 tentativas a mais. 502, 504 e falha de conexão (menos timeout) são repetidos com backoff exponencial e jitter. 429 e 503 só são repetidos quando vêm com `Retry-After` de até 5 segundos, esperando esse tempo. Sem o header, o 503 da API costuma ser coisa que retry não resolve (endereço que o geocodificador não achou, banco não configurado) e cada tentativa gastaria cota. POST nunca é repetido (`Queue.Push`, `Cron.Create`, `Cron.Trigger`, `Functions.Invoke` etc.).
+
+Com `Retry-After` maior que 5 segundos o SDK não espera: devolve o erro na hora com `RetryAfter` preenchido e você decide. É o caso da janela horária do 429 e do 503 com `Retry-After: 30` que as rotas caras (Imagem, Functions, EdgeDB, Cron, Email, Templating, Maps e `CEP.Distance`) devolvem quando o Redis da API está fora.
 
 ## Configuração avançada
 
@@ -199,8 +239,13 @@ client := alicercelabs.New(
 	alicercelabs.WithAPIBase("https://api.alicercelabs.com.br"),      // padrão
 	alicercelabs.WithAccountBase("https://app.alicercelabs.com.br"),  // padrão, só client.Account.*
 	alicercelabs.WithTimeout(30*time.Second),
+	alicercelabs.WithMaxRetries(2),             // 0 desliga o retry
+	alicercelabs.WithMaxRetryWait(5*time.Second),
+	alicercelabs.WithUserAgent("minha-app/1.2"), // vai no fim do User-Agent
 )
 ```
+
+Toda requisição sai com `User-Agent: alicercelabs-go/<versão> (<versão do Go>; <os>/<arch>)`. Imprimir o client (`fmt.Println(client)`, `%+v`) mostra só o começo da chave. O mesmo `*Client` pode ser usado em várias goroutines. Só troque `client.APIKey` na mão antes de compartilhar ele, `Login`/`Register` atualizam o token com trava.
 
 `AccountBase` existe separado de `APIBase` porque API keys e analytics de uso vivem no backend do painel, não no host das APIs de produto. Não precisa pensar nisso no dia a dia, o SDK já manda cada chamada pro host certo.
 
@@ -217,7 +262,7 @@ Os testes unitários sobem um `httptest.Server` real e batem nele, um teste por 
 
 ### Testes de integração
 
-`integration_test.go` bate numa instância real da AlicerceLabs (produção por padrão), usando a mesma API pública que qualquer chamador usaria. Ele registra uma conta descartável de verdade, cria e apaga recursos de verdade (chaves KV, uma fila, um Edge DB, um job de cron, um monitor de uptime, uma função, uma API key) e no fim apaga a própria conta. Por isso é opt-in, atrás de uma build tag:
+`integration_test.go` bate numa instância real da AlicerceLabs (produção por padrão), usando a mesma API pública que qualquer chamador usaria. Ele registra uma conta descartável de verdade, cria e apaga recursos de verdade (chaves KV, uma fila, um Edge DB, uma função, um job de cron apontando pra outra função publicada no próprio teste, um monitor de uptime, uma API key) e no fim apaga a própria conta. As funções são compiladas na hora com `GOOS=wasip1 GOARCH=wasm`, então precisa do `go` no PATH. Por isso é opt-in, atrás de uma build tag:
 
 ```bash
 ALICERCELABS_INTEGRATION=1 go test -tags integration -run TestIntegration -v .
