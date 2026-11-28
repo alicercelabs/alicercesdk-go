@@ -403,13 +403,28 @@ type CNPJResult struct {
 }
 
 // Get looks up a company by CNPJ, with or without punctuation
-// ("33683111000280" or "33.683.111/0002-80").
+// ("33683111000280" or "33.683.111/0002-80"). Alphanumeric CNPJs (IN RFB
+// 2.229/2024, e.g. "12.ABC.345/01DE-35") work the same way, in either
+// case. Punctuation is stripped before the call, since the "/" in a
+// formatted CNPJ can't travel inside a URL path segment; letters are left
+// for the API to validate.
 func (s *CNPJService) Get(ctx context.Context, cnpj string) (*CNPJResult, error) {
 	var out CNPJResult
-	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cnpj/"+pathSeg(cnpj), nil, nil, &out); err != nil {
+	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/cnpj/"+pathSeg(stripCNPJPunctuation(cnpj)), nil, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// stripCNPJPunctuation drops ".", "/", "-" and spaces, and nothing else.
+func stripCNPJPunctuation(cnpj string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '.', '/', '-', ' ':
+			return -1
+		}
+		return r
+	}, cnpj)
 }
 
 // CPFService is the client's CPF API — client.CPF. Check-digit
@@ -444,10 +459,16 @@ type Holiday struct {
 	Data string `json:"data"` // YYYY-MM-DD
 	Nome string `json:"nome"`
 	Tipo string `json:"tipo"` // "fixo" or "movel"
+	// Categoria is "feriado" (holiday by law), "ponto_facultativo"
+	// (Carnaval and Corpus Christi, optional at federal level) or
+	// "data_comemorativa" (Easter, always a Sunday).
+	Categoria string `json:"categoria"`
 }
 
 // List returns Brazil's national holidays (fixed and moveable) for a
-// given year, 1900 through 2199.
+// given year, 1900 through 2199. Each holiday only shows up from the year
+// its law took effect (Consciência Negra from 2024, Nossa Senhora
+// Aparecida from 1980).
 func (s *FeriadosService) List(ctx context.Context, ano int) ([]Holiday, error) {
 	var out []Holiday
 	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/feriados/"+strconv.Itoa(ano), nil, nil, &out); err != nil {
@@ -476,6 +497,10 @@ type DiasUteisOptions struct {
 	// Deprecated: the name says the opposite of what it does. Use
 	// ContarFeriadosComoUteis, which behaves exactly the same.
 	ExcluirFeriados bool
+	// ContarFacultativosComoUteis, when true, counts Carnaval and Corpus
+	// Christi (federal ponto facultativo, not holidays by law) as business
+	// days (facultativos=false in the API).
+	ContarFacultativosComoUteis bool
 }
 
 // Count returns every business day between dataInicial and dataFinal
@@ -485,6 +510,9 @@ func (s *DiasUteisService) Count(ctx context.Context, dataInicial, dataFinal str
 	q := url.Values{"data_inicial": {dataInicial}, "data_final": {dataFinal}}
 	if opts != nil && (opts.ContarFeriadosComoUteis || opts.ExcluirFeriados) {
 		q.Set("feriados", "false")
+	}
+	if opts != nil && opts.ContarFacultativosComoUteis {
+		q.Set("facultativos", "false")
 	}
 	var out DiasUteisResult
 	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/diasuteis", q, nil, &out); err != nil {
@@ -821,12 +849,17 @@ type RegistroBRResult struct {
 	RegistradoEm string   `json:"registrado_em,omitempty"`
 	ExpiraEm     string   `json:"expira_em,omitempty"`
 	Nameservers  []string `json:"nameservers,omitempty"`
-	Meta         struct {
+	// Motivos explains why a domain that isn't registered still can't be
+	// registered ("Categoria inválida", "Domínio já registrado sob
+	// sintaxe similar").
+	Motivos []string `json:"motivos,omitempty"`
+	Meta    struct {
 		Fonte string `json:"fonte"`
 	} `json:"meta"`
 }
 
 // Get evaluates whether a .br domain is available or already registered.
+// Only .br domains are accepted: anything else is a 400 from the API.
 func (s *RegistroBRService) Get(ctx context.Context, dominio string) (*RegistroBRResult, error) {
 	var out RegistroBRResult
 	if err := s.c.doJSON(ctx, "GET", s.c.APIBase, "/api/v1/registrobr/"+pathSeg(dominio), nil, nil, &out); err != nil {

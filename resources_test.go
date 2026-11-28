@@ -86,6 +86,24 @@ func TestCNPJGet(t *testing.T) {
 	}
 }
 
+func TestCNPJGetStripsPunctuationKeepsLetters(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	cases := map[string]string{
+		"33.683.111/0002-80": "/api/v1/cnpj/33683111000280",
+		"12.ABC.345/01DE-35": "/api/v1/cnpj/12ABC34501DE35",
+		"12.abc.345/01de-35": "/api/v1/cnpj/12abc34501de35",
+	}
+	for _, path := range cases {
+		routes["GET "+path] = envelopeJSON(t, map[string]any{"cnpj": "x", "meta": map[string]any{"fonte": "local"}})
+	}
+	c := New("tok", WithAPIBase(srv.URL))
+	for in := range cases {
+		if _, err := c.CNPJ.Get(context.Background(), in); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+}
+
 // ---- cpf ----
 
 func TestCPFGet(t *testing.T) {
@@ -1386,5 +1404,25 @@ func TestDiasUteisContarFeriadosComoUteis(t *testing.T) {
 	}
 	if strings.Join(feriados, ",") != ",false,false" {
 		t.Errorf("got feriados params %q", feriados)
+	}
+}
+
+func TestDiasUteisContarFacultativosComoUteis(t *testing.T) {
+	srv, routes, _ := newTestServer(t)
+	var got []string
+	routes["GET /api/v1/diasuteis"] = func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("facultativos"))
+		envelopeJSON(t, map[string]any{"dias_uteis": []string{}, "total": 0})(w, r)
+	}
+
+	c := New("tok", WithAPIBase(srv.URL))
+	ctx := context.Background()
+	for _, opts := range []*DiasUteisOptions{nil, {ContarFacultativosComoUteis: true}} {
+		if _, err := c.DiasUteis.Count(ctx, "2026-02-16", "2026-02-20", opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(got, ",") != ",false" {
+		t.Errorf("got facultativos params %q", got)
 	}
 }
