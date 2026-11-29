@@ -29,7 +29,7 @@ import (
 )
 
 // Version is this SDK's version, sent in the User-Agent header.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 const (
 	// DefaultAPIBase is the product API host — every resource except Auth

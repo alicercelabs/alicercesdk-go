@@ -69,7 +69,7 @@ Um campo por API, todos no mesmo client:
 | `client.DNS` | Consulta DNS |
 | `client.Email` | Verificação de email |
 | `client.SSL` | Checagem de certificado |
-| `client.Maps` | Geocodificação e rotas |
+| `client.Maps` | Geocodificação e rotas. O `Reverse` é o equivalente do Geolocation da BrasilAPI |
 | `client.Trust` | Score de confiabilidade |
 | `client.KV` | Armazenamento chave-valor |
 | `client.Queue` | Filas FIFO |
@@ -248,6 +248,16 @@ client := alicercelabs.New(
 Toda requisição sai com `User-Agent: alicercelabs-go/<versão> (<versão do Go>; <os>/<arch>)`. Imprimir o client (`fmt.Println(client)`, `%+v`) mostra só o começo da chave. O mesmo `*Client` pode ser usado em várias goroutines. Só troque `client.APIKey` na mão antes de compartilhar ele, `Login`/`Register` atualizam o token com trava.
 
 `AccountBase` existe separado de `APIBase` porque API keys e analytics de uso vivem no backend do painel, não no host das APIs de produto. Não precisa pensar nisso no dia a dia, o SDK já manda cada chamada pro host certo.
+
+## Versões e compatibilidade
+
+| | |
+|---|---|
+| SDK | 0.2.0, o que mudou em cada versão está no [CHANGELOG](CHANGELOG.md) |
+| Go | 1.22 ou mais novo (o CI roda 1.22, 1.23, 1.24 e 1.25) |
+| API | `/api/v1` |
+
+Enquanto o SDK estiver em 0.x, versão menor pode quebrar compatibilidade, e o que quebra fica escrito no CHANGELOG. Cada versão é uma tag `vX.Y.Z`; pra fixar uma, `go get github.com/alicercelabs/alicercesdk-go@vX.Y.Z`.
 
 ## Desenvolvimento
 

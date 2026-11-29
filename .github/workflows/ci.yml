@@ -11,16 +11,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 1.22 é o mínimo do go.mod; o resto confere que nada quebra nas
+        # versões mais novas.
+        go-version: ["1.22", "1.23", "1.24", "1.25"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: ${{ matrix.go-version }}
 
       - run: go build ./...
       - run: go vet ./...
       - name: gofmt
+        if: matrix.go-version == '1.25'
         run: |
           out=$(gofmt -l .)
           if [ -n "$out" ]; then
@@ -33,7 +39,7 @@ jobs:
         run: go test -coverprofile=cover.out ./...
 
       - name: Update coverage badge
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: matrix.go-version == '1.25' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: |
           PCT=$(go tool cover -func=cover.out | grep ^total: | awk '{print $3}' | tr -d '%')
           PCT=${PCT%.*}
